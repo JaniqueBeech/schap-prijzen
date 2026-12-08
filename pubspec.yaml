@@ -6,3 +6,6 @@ environment:
   sdk: ^3.9.0
 dev_dependencies:
   test: ^1.31.0
+# plus.nl answers in Brotli only; pinned, pure Dart decoder.
+dependencies:
+  brotli: 0.6.0

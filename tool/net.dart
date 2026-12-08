@@ -3,6 +3,9 @@
 // project details, and no cookies or logins.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:brotli/brotli.dart';
 
 const browserAgent =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
@@ -58,12 +61,7 @@ class PoliteClient {
       req.headers.set('accept-language', 'nl-NL,nl;q=0.9');
       headers.forEach(req.headers.set);
       final res = await req.close().timeout(const Duration(seconds: 25));
-      final body = head
-          ? ''
-          : await res
-                .transform(utf8.decoder)
-                .join()
-                .timeout(const Duration(seconds: 25));
+      final body = head ? '' : await _text(res);
       if (head) await res.drain<void>();
       return Reply(
         res.statusCode,
@@ -73,6 +71,40 @@ class PoliteClient {
     } catch (_) {
       return const Reply(0, '', null);
     }
+  }
+
+  /// POST a JSON body; same pacing and answers as [get].
+  Future<Reply> postJson(
+    String url,
+    Object body, {
+    Map<String, String> headers = const {},
+  }) async {
+    final uri = Uri.parse(url);
+    await _wait(uri.host);
+    try {
+      final req = await _http.postUrl(uri);
+      req.headers.set('accept-language', 'nl-NL,nl;q=0.9');
+      req.headers.contentType = ContentType.json;
+      headers.forEach(req.headers.set);
+      req.add(utf8.encode(jsonEncode(body)));
+      final res = await req.close().timeout(const Duration(seconds: 25));
+      return Reply(res.statusCode, await _text(res), null);
+    } catch (_) {
+      return const Reply(0, '', null);
+    }
+  }
+
+  /// The body as text. Some sites (plus.nl) answer in Brotli whatever is
+  /// asked for, which HttpClient does not unpack itself.
+  static Future<String> _text(HttpClientResponse res) async {
+    final bytes = await res
+        .fold<BytesBuilder>(BytesBuilder(copy: false), (b, d) => b..add(d))
+        .timeout(const Duration(seconds: 25));
+    final raw = bytes.takeBytes();
+    final br = res.headers.value(HttpHeaders.contentEncodingHeader) == 'br';
+    return br
+        ? brotli.decodeToString(raw)
+        : utf8.decode(raw, allowMalformed: true);
   }
 
   void close() => _http.close(force: true);

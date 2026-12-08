@@ -72,4 +72,119 @@ void main() {
       isNot(sizedKey('Fanta Orange', '500 ml')),
     );
   });
+
+  test('a fixed amount off', () {
+    expect(unitPrice('5.00 korting', 22.49), 17.49);
+    expect(unitPrice('€ 1 korting', 3.0), 2.0);
+  });
+
+  group('PLUS', () {
+    Map offer(Map<String, Object> o) => {
+      'IsFreeDeliveryOffer': false,
+      'IsSingleProduct': false,
+      'StartDate': '2026-12-02',
+      'EndDate': '2026-12-08',
+      'DisplayInfo_Label': '',
+      'NewPrice': '0.0',
+      ...o,
+    };
+    Map product(String sku, String price) => {
+      'PLP_Str': {'SKU': sku},
+      'Price_Original': price,
+    };
+
+    test('only the offers running today, without free delivery', () {
+      final data = {
+        'PromotionOfferList': {
+          'List': [
+            {
+              'Category': {
+                'Offers': {
+                  'List': [
+                    offer({'Slug': 'a'}),
+                    offer({'Slug': 'b', 'IsFreeDeliveryOffer': true}),
+                    offer({
+                      'Slug': 'c',
+                      'StartDate': '2026-12-09',
+                      'EndDate': '2026-12-15',
+                    }),
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      };
+      expect(
+        [for (final o in plusOffers(data, '2026-12-08')) o['Slug']],
+        ['a'],
+      );
+      expect(
+        [for (final o in plusOffers(data, '2026-12-09')) o['Slug']],
+        ['c'],
+      );
+    });
+
+    test('wording as the app shows it', () {
+      expect(
+        plusLabel(offer({'DisplayInfo_Label': '1+1 GRATIS'})),
+        '1+1 gratis',
+      );
+      expect(
+        plusLabel(offer({'DisplayInfo_Label': '25 % KORTING'})),
+        '25% korting',
+      );
+      expect(
+        plusLabel(offer({'DisplayInfo_Label': '2 VOOR 7.50'})),
+        '2 voor 7,50',
+      );
+      expect(plusLabel(offer({'DisplayInfo_Label': '500 GRAM 0.99'})), '');
+    });
+
+    test('a group offer prices each product by its own shelf price', () {
+      final got = plusOfferProducts(
+        offer({'DisplayInfo_Label': '1+1 GRATIS', 'NewPrice': '2.79'}),
+        [product('160743', '2.79'), product('346940', '2.99')],
+      );
+      expect(got['160743'], ('1+1 gratis', 1.4, '2026-12-08'));
+      expect(got['346940'], ('1+1 gratis', 1.5, '2026-12-08'));
+    });
+
+    test('a new price without wording', () {
+      final got = plusOfferProducts(offer({'NewPrice': '4.99'}), [
+        product('1', '5.49'),
+        product('2', '12.99'), // far below this one's price: not its deal
+      ]);
+      expect(got['1'], ('Voor 4,99', 4.99, '2026-12-08'));
+      expect(got.containsKey('2'), isFalse);
+    });
+
+    test('a single product uses its own new price', () {
+      final got = plusOfferProducts(
+        offer({
+          'IsSingleProduct': true,
+          'Product_SKU': '850911',
+          'DisplayInfo_Label': '5.00 KORTING',
+          'NewPrice': '17.49',
+          'PriceOriginal_Product': '22.49',
+        }),
+        const [],
+      );
+      expect(got['850911'], ('5,00 korting', 17.49, '2026-12-08'));
+    });
+
+    test('per-weight offers are left out', () {
+      final got = plusOfferProducts(
+        offer({
+          'IsSingleProduct': true,
+          'Product_SKU': '114122',
+          'DisplayInfo_Label': '500 GRAM 0.99',
+          'NewPrice': '0.99',
+          'PriceOriginal_Product': '1.35',
+        }),
+        const [],
+      );
+      expect(got, isEmpty);
+    });
+  });
 }
