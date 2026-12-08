@@ -2,3 +2,5 @@
 .packages
 pubspec.lock
 assets/previous_prices.json
+assets/catalog.json
+assets/images.json
