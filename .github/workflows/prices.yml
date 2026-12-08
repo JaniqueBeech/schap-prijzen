@@ -34,7 +34,7 @@ jobs:
     if: needs.check.outputs.due == 'true'
 
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -44,8 +44,11 @@ jobs:
       # Every product of every chain, for search in the app. A failure keeps
       # yesterday's catalogue (see the publish step) and never holds back
       # the prices.
+      # Includes this week's promotions of AH, Jumbo (about 250 pages, read
+      # politely), Dirk and DekaMarkt.
       - name: Build catalogue
         continue-on-error: true
+        timeout-minutes: 25
         run: dart run tool/build_catalog.dart
       # Product photos, a few thousand more each day on top of what the data
       # branch already has. Optional like the catalogue.

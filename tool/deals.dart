@@ -3,6 +3,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'net.dart';
+import 'promotions.dart';
+
 /// Price per item under a promotion, or null when it cannot be told
 /// honestly. "Volume voordeel" (a bigger pack) and per-weight offers are not
 /// a lower price for the same item, so they are left out.
@@ -95,6 +98,157 @@ Future<Map<String, (String, double, String)>> ahBonus() async {
     stderr.writeln('AH Bonus: $e');
   } finally {
     http.close(force: true);
+  }
+  return out;
+}
+
+/// Jumbo's promotions of this week, by SKU: (label, price per item, last
+/// day). The overview page lists every promotion; each promotion's own page
+/// lists its products with shelf price and (often) Jumbo's own promo price.
+/// One page at a time with a pause. Unofficial: empty when it fails.
+Future<Map<String, (String, double, String)>> jumboPromotions({
+  PoliteClient? client,
+  DateTime? now,
+}) async {
+  final http = client ?? PoliteClient();
+  final at = now ?? DateTime.now().toUtc();
+  final out = <String, (String, double, String)>{};
+  try {
+    final overview = await http.get('https://www.jumbo.com/aanbiedingen/nu');
+    if (overview.status != 200 || isChallenge(overview.body)) return out;
+    final urls = <String, String>{}; // id → page
+    for (final p in nuxtObjects(overview.body, 'Promotion')) {
+      final url = p['url'], id = p['id'];
+      if (url is String && id != null && url.startsWith('/aanbiedingen/')) {
+        urls['$id'] = url;
+      }
+    }
+    var pages = 0;
+    for (final MapEntry(key: id, value: url) in urls.entries) {
+      final r = await http.get('https://www.jumbo.com$url');
+      if (isChallenge(r.body)) break; // not ours to get past
+      if (r.status != 200) continue;
+      pages++;
+      final promo = parseJumboPromotion(r.body, id);
+      if (promo == null || !promo.live) continue;
+      if (at.isBefore(promo.start) || at.isAfter(promo.end)) continue;
+      final end = promo.endIso.substring(0, 10);
+      for (final p in nuxtObjects(r.body, 'Product')) {
+        final sku = p['id'], price = p['price'];
+        if (sku is! String || price is! Map || price['price'] is! num) {
+          continue;
+        }
+        String? label;
+        for (final pr in (p['promotions'] as List? ?? const [])) {
+          if (pr is! Map || '${pr['id']}' != id) continue;
+          if ((pr['volumeDiscounts'] as List? ?? const []).isNotEmpty) break;
+          final tags = [
+            for (final t in (pr['tags'] as List? ?? const []))
+              if (t is Map && t['inverse'] != true && t['text'] is String)
+                (t['text'] as String).trim(),
+          ];
+          if (tags.isNotEmpty) label = tags.first;
+        }
+        if (label == null) continue;
+        final shelf = (price['price'] as num) / 100;
+        final promoCents = price['promoPrice'];
+        final unit = unitPrice(
+          label,
+          shelf,
+          now: promoCents is num ? promoCents / 100 : null,
+        );
+        if (unit == null || unit < shelf * .25) continue;
+        out[sku] = (label, unit, end);
+      }
+    }
+    stdout.writeln(
+      'Jumbo: ${urls.length} promotions, $pages pages read, '
+      '${out.length} products',
+    );
+  } catch (e) {
+    stderr.writeln('Jumbo promotions: $e');
+  }
+  if (client == null) http.close();
+  return out;
+}
+
+/// Dirk and DekaMarkt (same group, same site): every product on the
+/// promotions page, by product id: (label, price per item, last day).
+Future<Map<String, (String, double, String)>> detailresultPromotions(
+  String store, {
+  PoliteClient? client,
+  DateTime? now,
+}) async {
+  final http = client ?? PoliteClient();
+  final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
+  final out = <String, (String, double, String)>{};
+  final site = store == 'dirk' ? 'www.dirk.nl' : 'www.dekamarkt.nl';
+  try {
+    final r = await http.get('https://$site/aanbiedingen');
+    if (r.status == 200 && !isChallenge(r.body)) {
+      out.addAll(parseDetailresultOffers(r.body, today));
+    }
+    stdout.writeln('$store: ${out.length} products on offer');
+  } catch (e) {
+    stderr.writeln('$store promotions: $e');
+  }
+  if (client == null) http.close();
+  return out;
+}
+
+/// The products on a Dirk/DekaMarkt promotions page that are on offer
+/// on [today] (yyyy-mm-dd): product id → (label, price per item, last day).
+Map<String, (String, double, String)> parseDetailresultOffers(
+  String html,
+  String today,
+) {
+  final out = <String, (String, double, String)>{};
+  {
+    // An offer holds its products under "articles" (Dirk) or "products"
+    // (DekaMarkt), each with its own normal and offer price.
+    final offers = nuxtWhere(
+      html,
+      (m) =>
+          m.containsKey('offerId') &&
+          (m.containsKey('articles') || m.containsKey('products')),
+    );
+    for (final o in offers) {
+      final end = '${o['disclaimerEndDate'] ?? o['endDate'] ?? ''}';
+      final last = end.length >= 10 ? end.substring(0, 10) : '';
+      if (last.isEmpty || last.compareTo(today) < 0) continue;
+      final start = '${o['disclaimerStartDate'] ?? o['startDate'] ?? ''}';
+      if (start.length >= 10 && start.substring(0, 10).compareTo(today) > 0) {
+        continue; // next week's folder
+      }
+      final sign = '${o['textPriceSign'] ?? o['bannerText'] ?? ''}'.trim();
+      for (final a in [
+        ...(o['articles'] as List? ?? const []),
+        ...(o['products'] as List? ?? const []),
+      ]) {
+        if (a is! Map || a['productId'] == null) continue;
+        final normal = (a['normalPrice'] as num?)?.toDouble();
+        if (normal == null || normal <= 0) continue;
+        final offer = (a['offerPrice'] as num?)?.toDouble() ?? 0;
+        final own = '${(a['productOffer'] as Map?)?['textPriceSign'] ?? ''}';
+        var label = own.isNotEmpty ? own : sign;
+        // "500 gram 2,49" is a price sign, not a deal mechanism.
+        final perWeight = RegExp(
+          r'\b(gram|kilo|kg|liter|ml|cl)\b',
+          caseSensitive: false,
+        ).hasMatch(label);
+        if (perWeight && offer <= 0) continue;
+        if (label.isEmpty || perWeight) {
+          label = 'Voor ${offer.toStringAsFixed(2).replaceAll('.', ',')}';
+        }
+        // The shop's own price for this item, else what its wording works
+        // out to (multi-buys); per-weight wording gives nothing.
+        final unit = offer > 0
+            ? unitPrice('', normal, now: offer)
+            : unitPrice(label, normal);
+        if (unit == null || unit < normal * .25) continue;
+        out['${a['productId']}'] = (label, unit, last);
+      }
+    }
   }
   return out;
 }
