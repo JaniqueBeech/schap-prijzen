@@ -16,6 +16,12 @@ jobs:
         with:
           sdk: stable
       - run: dart pub get
+      # Every product of every chain, for search in the app. A failure keeps
+      # yesterday's catalogue (see the publish step) and never holds back
+      # the prices.
+      - name: Build catalogue
+        continue-on-error: true
+        run: dart run tool/build_catalog.dart
       # Yesterday's history comes from the data branch so it keeps growing.
       - name: Load history
         run: |
@@ -25,11 +31,13 @@ jobs:
       - name: Publish to the data branch
         run: |
           mkdir -p /tmp/out && cp assets/prices.json assets/price_history.json /tmp/out/
+          cp assets/catalog.json /tmp/out/ 2>/dev/null || git show origin/data:catalog.json > /tmp/out/catalog.json 2>/dev/null || rm -f /tmp/out/catalog.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan data-new
           git rm -rf --cached . >/dev/null
           cp /tmp/out/*.json .
           git add prices.json price_history.json
+          if [ -f catalog.json ]; then git add catalog.json; fi
           git commit -m "Prijzen $(date -u +%F)"
           git push -f origin data-new:data
