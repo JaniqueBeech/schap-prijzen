@@ -120,7 +120,9 @@ List<Map<String, Object?>> buildGroups(Map<String, List> data) {
       final p = (r['p'] as num?)?.toDouble();
       final n = '${r['n'] ?? ''}'.trim();
       if (p == null || p < .10 || n.isEmpty) continue;
-      offers.add(Offer(store, n, '${r['s'] ?? ''}'.trim(), '${r['l'] ?? ''}', p));
+      offers.add(
+        Offer(store, n, '${r['s'] ?? ''}'.trim(), '${r['l'] ?? ''}', p),
+      );
     }
   }
 
@@ -185,8 +187,7 @@ List<List<Offer>> _clean(List<Offer> list) {
     final cur = best[o.store];
     if (cur == null || o.price < cur.price) best[o.store] = o;
   }
-  final kept = best.values.toList()
-    ..sort((a, b) => a.price.compareTo(b.price));
+  final kept = best.values.toList()..sort((a, b) => a.price.compareTo(b.price));
   if (kept.length < 2) return [kept];
   if (kept.length == 2) {
     return kept.last.price / kept.first.price > maxSpread
@@ -198,7 +199,9 @@ List<List<Offer>> _clean(List<Offer> list) {
   }
   final median = kept[kept.length ~/ 2].price;
   final inside = kept
-      .where((o) => o.price <= median * maxSpread && o.price >= median / maxSpread)
+      .where(
+        (o) => o.price <= median * maxSpread && o.price >= median / maxSpread,
+      )
       .toList();
   return [
     inside,
@@ -212,10 +215,9 @@ Map<String, Object?> _group(List<Offer> kept, {required bool alike}) {
     ..sort((a, b) => a.length.compareTo(b.length));
   final norm = normName(names.first);
   final title = alike ? (withoutStoreBrand(norm) ?? norm) : names.first;
-  final size = kept.map((o) => o.size).firstWhere(
-    (s) => s.isNotEmpty,
-    orElse: () => '',
-  );
+  final size = kept
+      .map((o) => o.size)
+      .firstWhere((s) => s.isNotEmpty, orElse: () => '');
   final shown = alike ? title[0].toUpperCase() + title.substring(1) : title;
   return {
     'n': shown,

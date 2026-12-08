@@ -22,6 +22,15 @@ jobs:
       - name: Build catalogue
         continue-on-error: true
         run: dart run tool/build_catalog.dart
+      # Product photos, a few thousand more each day on top of what the data
+      # branch already has. Optional like the catalogue.
+      - name: Find product photos
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          git fetch origin data || true
+          git show origin/data:images.json > assets/images.json 2>/dev/null || rm -f assets/images.json
+          if [ -f assets/catalog.json ]; then dart run tool/build_images.dart assets/catalog.json assets/images.json --max=6000; fi
       # Yesterday's history comes from the data branch so it keeps growing.
       - name: Load history
         run: |
@@ -32,6 +41,7 @@ jobs:
         run: |
           mkdir -p /tmp/out && cp assets/prices.json assets/price_history.json /tmp/out/
           cp assets/catalog.json /tmp/out/ 2>/dev/null || git show origin/data:catalog.json > /tmp/out/catalog.json 2>/dev/null || rm -f /tmp/out/catalog.json
+          cp assets/images.json /tmp/out/ 2>/dev/null || git show origin/data:images.json > /tmp/out/images.json 2>/dev/null || rm -f /tmp/out/images.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan data-new
@@ -39,5 +49,6 @@ jobs:
           cp /tmp/out/*.json .
           git add prices.json price_history.json
           if [ -f catalog.json ]; then git add catalog.json; fi
+          if [ -f images.json ]; then git add images.json; fi
           git commit -m "Prijzen $(date -u +%F)"
           git push -f origin data-new:data
