@@ -1,13 +1,38 @@
 name: Prijzen
 on:
   schedule:
-    - cron: '30 4 * * *' # every day 04:30 UTC (05:30/06:30 in NL)
+    # Scheduled runs at :00/:30 were starting 8-11 hours late (GitHub queues
+    # them behind everyone else's), so run at an off-peak minute. The second
+    # time is a backup that only does work when the first has not published
+    # today's prices (GitHub sometimes drops a scheduled run altogether).
+    - cron: '17 3 * * *' # 03:17 UTC (04:17/05:17 in NL)
+    - cron: '43 5 * * *' # backup, 05:43 UTC
   workflow_dispatch: {}
 permissions:
   contents: write
 concurrency: prices
 jobs:
+  # The backup run stops here when today's prices are already published.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      due: ${{ steps.day.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: day
+        run: |
+          git fetch origin data || true
+          day=$(git log -1 --format=%cd --date=format:%F origin/data 2>/dev/null || true)
+          if [ "${{ github.event_name }}" = schedule ] && [ "$day" = "$(date -u +%F)" ]; then
+            echo "Prices for $day are already on the data branch."
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
   sync:
+    needs: check
+    if: needs.check.outputs.due == 'true'
+
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
