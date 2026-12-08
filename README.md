@@ -4,14 +4,63 @@ Every morning a GitHub Action collects shelf prices for the Schap app and
 publishes them on the `data` branch:
 
 - `prices.json`: per supermarket, per product: price, name, pack size,
-  product page, photo and (Albert Heijn) the current promotion.
+  product page, photo and (Albert Heijn, ALDI) the current promotion.
 - `price_history.json`: one price per store, product and day, 120 days.
 
 The app reads them with
 `--dart-define=PRICES_BASE=https://raw.githubusercontent.com/<owner>/<repo>/data`.
 
 Sources: the open Checkjebon dataset (MIT), the Albert Heijn app's product
-search, and product pages of jumbo.com and hoogvliet.com for photos. None of
-the supermarkets offers this officially; it can break or be blocked.
+search, ALDI's public category pages, and product pages of jumbo.com and
+hoogvliet.com for photos. None of the supermarkets offers this officially;
+it can break or be blocked. Which stores are in the feed and why the others
+are not: [STORES.md](STORES.md).
 
-Run it yourself: `dart pub get && dart run tool/sync_prices.dart`.
+Run it yourself:
+
+```bash
+dart pub get
+dart run tool/sync_prices.dart          # full run, about 20 minutes
+dart test                               # matching and link rules
+dart run tool/validate_feed.dart assets # format of both files
+dart run tool/validate_feed.dart assets --links --json=links.json
+```
+
+## Being a polite visitor
+
+All requests go one at a time per site with a pause (1.5 s for web pages,
+1 s for the Hoogvliet redirect, 0.4 s for the AH catalogue), with an ordinary
+browser User-Agent and no personal details, cookies, accounts or logins. A
+bot check is never bypassed: the page counts as "unknown" and the job moves
+on.
+
+## Matching
+
+`lib/data/match_rules.dart` holds one rule per staple. A product matches only
+when its name and pack size fit; no match is better than a wrong one. Besides
+the pack size range a rule can allow:
+
+- `bare`: an unsized product whose name, without a store brand, is exactly
+  the staple ("Jumbo Komkommer") counts as one piece;
+- `minPieces`: packs counted in pieces (5 bananas) next to `minSize` in grams;
+- `altMin`/`altMax`: the same product in another pack (1 kg instead of 3 kg
+  potatoes), only when the store has nothing in the normal range. The app
+  then shows "Groter/Kleiner pak" and the price per kilo.
+
+Prices under €0.10 are placeholders in the sources and are skipped.
+
+## Hoogvliet links
+
+The dataset has the old hoogvliet.com slugs, some with HTML entities spelled
+out (`ben-amp-jerry-apos-s-…`). www.hoogvliet.com answers each
+`/product/<slug>` with a 301: a slug it knows goes to
+`hoogvliet.nl/product/<slug>-<9-digit article number>`, an unknown one only
+changes host and ends on a 404. For every link the job tries the slug as
+given, then with entities decoded, then built from the name, and stores the
+first article-number URL. A slug that is still unknown after a second try
+20 seconds later becomes `https://www.hoogvliet.com/search/<name>`. When
+Hoogvliet does not answer, the link is left as it was.
+
+Note: the slugs *with* entities are usually the ones Hoogvliet knows;
+decoding them blindly would break working links, which is why the original
+is tried first.

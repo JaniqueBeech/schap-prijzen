@@ -9,7 +9,7 @@ concurrency: prices
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -21,7 +21,15 @@ jobs:
         run: |
           git fetch origin data || true
           git show origin/data:price_history.json > assets/price_history.json 2>/dev/null || true
+      - run: dart test
       - run: dart run tool/sync_prices.dart
+      # A broken file never reaches the app: format errors stop the job here.
+      - name: Validate format
+        run: dart run tool/validate_feed.dart assets
+      # Dead links are reported (red step) but do not hold back the prices.
+      - name: Check links
+        continue-on-error: true
+        run: dart run tool/validate_feed.dart assets --links --sample=60 --max-dead=0.05
       - name: Publish to the data branch
         run: |
           mkdir -p /tmp/out && cp assets/prices.json assets/price_history.json /tmp/out/

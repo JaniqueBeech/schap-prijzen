@@ -4,6 +4,9 @@
 //   dart run tool/sync_prices.dart            # download and write
 //   dart run tool/sync_prices.dart file.json  # use a local copy
 //   dart run tool/sync_prices.dart -v         # also print every match
+//   --no-enrich   skip photos, promotions and link checks (fast, offline-ish)
+//   --no-links    skip the Hoogvliet link check
+//   --no-aldi     skip the ALDI category pages
 //
 // Source: https://github.com/supermarkt/checkjebon (MIT, "may be reused in
 // other projects"). The dataset holds regular shelf prices only: no
@@ -12,6 +15,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:schap/data/match_rules.dart';
+import 'aldi.dart' as aldi;
+import 'hoogvliet.dart' as hoogvliet;
+import 'net.dart';
 
 const source =
     'https://raw.githubusercontent.com/supermarkt/checkjebon/main/data/supermarkets.json';
@@ -30,24 +36,20 @@ String? productUrl(String store, String slug) => switch (store) {
   'hoogvliet' => 'https://www.hoogvliet.com/product/$slug',
   'plus' => 'https://www.plus.nl/product/$slug',
   'dirk' => 'https://www.dirk.nl/boodschappen/x/x/$slug',
+  'aldi' => aldi.productUrl(slug),
   _ => null,
 };
 
-const _browser =
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
-    '(KHTML, like Gecko) Version/17.0 Safari/605.1.15';
-final _http = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+/// One request at a time per host with a pause in between; the catalogue
+/// API of AH is asked a little faster than web pages.
+final _http = PoliteClient(
+  perHost: const {'api.ah.nl': Duration(milliseconds: 400)},
+);
+final _http0 = HttpClient()..connectionTimeout = const Duration(seconds: 12);
 
 Future<String?> _get(String url, Map<String, String> headers) async {
-  try {
-    final req = await _http.getUrl(Uri.parse(url));
-    headers.forEach(req.headers.set);
-    final res = await req.close().timeout(const Duration(seconds: 20));
-    final body = await res.transform(utf8.decoder).join();
-    return res.statusCode == 200 ? body : null;
-  } catch (_) {
-    return null;
-  }
+  final r = await _http.get(url, headers: headers);
+  return r.status == 200 && !isChallenge(r.body) ? r.body : null;
 }
 
 /// Albert Heijn: current price, real Bonus promotion and photo, read from the
@@ -56,7 +58,7 @@ Future<String?> _get(String url, Map<String, String> headers) async {
 Future<void> enrichAh(Map<String, dynamic> hits) async {
   String? token;
   try {
-    final req = await _http.postUrl(
+    final req = await _http0.postUrl(
       Uri.parse('https://api.ah.nl/mobile-auth/v1/auth/token/anonymous'),
     );
     req.headers.set('content-type', 'application/json');
@@ -115,13 +117,19 @@ final _og = RegExp(
   r'''<meta[^>]*(?:content="([^"]+)"[^>]*property="og:image"|property="og:image"[^>]*content="([^"]+)")''',
 );
 
-/// Photo from the product page's Open Graph tag (Jumbo, Hoogvliet).
+/// Photo from the product page's Open Graph tag (Jumbo, Hoogvliet). Stops
+/// at the first bot check: those pages are not ours to get past.
 Future<void> enrichFromPages(String store, Map<String, dynamic> hits) async {
   var n = 0;
   for (final hit in hits.values) {
     final url = hit['u'] as String?;
-    if (url == null) continue;
-    final html = await _get(url, {'user-agent': _browser});
+    if (url == null || url.contains('/search/')) continue;
+    final r = await _http.get(url);
+    if (isChallenge(r.body)) {
+      stdout.writeln('  $store: bot check on product pages, photos skipped');
+      break;
+    }
+    final html = r.status == 200 ? r.body : null;
     final m = html == null ? null : _og.firstMatch(html);
     final img = m?[1] ?? m?[2];
     if (img != null && !img.contains('logo') && !img.contains('footer')) {
@@ -151,6 +159,18 @@ Future<void> main(List<String> args) async {
   final data = {
     for (final s in jsonDecode(body) as List) s['n'] as String: s['d'] as List,
   };
+  // ALDI is empty in the dataset; read its own category pages instead.
+  final aldiExtra = <String, Map<String, dynamic>>{};
+  if (!args.contains('--no-aldi') && !args.contains('--no-enrich')) {
+    final list = await aldi.fetchAldi(_http);
+    stdout.writeln('ALDI: ${list.length} products from aldi.nl');
+    if (list.isNotEmpty) {
+      data['aldi'] = list;
+      for (final p in list) {
+        aldiExtra[p['l'] as String] = p;
+      }
+    }
+  }
 
   final out = <String, Map<String, dynamic>>{};
   storeCodes.forEach((id, code) {
@@ -175,28 +195,45 @@ Future<void> main(List<String> args) async {
     if (staples >= handRules.length * .6) out[id] = hits;
   });
 
+  final hoogvlietSlugs = <String, String>{};
   for (final e in out.entries) {
-    for (final hit in e.value.values) {
+    for (final MapEntry(key: id, value: hit) in e.value.entries) {
       final slug = hit.remove('l') as String? ?? '';
+      if (e.key == 'hoogvliet') hoogvlietSlugs[id] = slug;
       final url = slug.isEmpty ? null : productUrl(e.key, slug);
       if (url != null) hit['u'] = url;
+      final extra = e.key == 'aldi' ? aldiExtra[slug] : null;
+      if (extra?['img'] != null) hit['img'] = extra!['img'];
+      if (extra?['deal'] != null) hit['deal'] = extra!['deal'];
     }
   }
   if (!args.contains('--no-enrich')) {
+    if (out['hoogvliet'] != null && !args.contains('--no-links')) {
+      stdout.writeln('Checking Hoogvliet links (one per second or slower)');
+      final rep = await hoogvliet.fixLinks(
+        _http,
+        out['hoogvliet']!,
+        hoogvlietSlugs,
+      );
+      stdout.writeln('  hoogvliet: $rep');
+    }
     stdout.writeln('Enriching with photos and promotions');
     if (out['ah'] != null) await enrichAh(out['ah']!);
     for (final store in ['jumbo', 'hoogvliet']) {
       if (out[store] != null) await enrichFromPages(store, out[store]!);
     }
   }
-  _http.close(force: true);
+  _http.close();
+  _http0.close(force: true);
 
   final file = File('assets/prices.json');
   await file.create(recursive: true);
   await file.writeAsString(
     const JsonEncoder.withIndent(' ').convert({
       'updated': DateTime.now().toUtc().toIso8601String(),
-      'source': 'Checkjebon open data, ah.nl, jumbo.com, hoogvliet.com',
+      'source':
+          'Checkjebon open data, ah.nl, jumbo.com, hoogvliet.com'
+          '${out.containsKey('aldi') ? ', aldi.nl' : ''}',
       'stores': out,
     }),
   );
