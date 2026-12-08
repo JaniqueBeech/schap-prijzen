@@ -34,7 +34,12 @@ class Rule {
     this.bare = const [],
     this.altMin = 0,
     this.altMax = 0,
+    this.wordsInSize = false,
   });
+
+  /// The words of [all], [any] and [not] may also stand in the size field
+  /// (ALDI: "Fijn volkoren", size "Heel").
+  final bool wordsInSize;
 
   /// Smallest acceptable count when the pack is sold in pieces (5 bananas),
   /// next to [minSize] for packs sold by weight.
@@ -91,7 +96,16 @@ const handRules = <Rule>[
     ['scharrel', 'eier'],
     10,
     tol: .25,
-    not: ['advocaat', 'bio', 'gekookt', 'salade', 'kwartel'],
+    not: [
+      'advocaat',
+      'bio',
+      'gekookt',
+      'salade',
+      'kwartel',
+      'koek',
+      'banket',
+      'cake',
+    ],
   ),
   Rule(
     'yoghurt',
@@ -124,7 +138,13 @@ const handRules = <Rule>[
     any: ['ongezouten'],
     not: ['plantaardige', 'bio', 'halfvol'],
   ),
-  Rule('brood', ['volkoren', 'heel'], 0, not: ['bio', 'spelt', 'half']),
+  Rule(
+    'brood',
+    ['volkoren', 'heel'],
+    0,
+    wordsInSize: true,
+    not: ['bio', 'spelt', 'half'],
+  ),
   Rule(
     'bananen',
     ['bananen'],
@@ -562,9 +582,12 @@ Map<String, dynamic>? _match(Rule r, List products, {required bool alt}) {
     final p = raw as Map<String, dynamic>;
     final name = (p['n'] as String).toLowerCase();
     if (r.exact != null && normName(p['n'] as String) != r.exact) continue;
-    if (!r.all.every((t) => has(name, t))) continue;
-    if (r.any.isNotEmpty && !r.any.any((t) => has(name, t))) continue;
-    if (r.not.any((t) => has(name, t))) continue;
+    final words = r.wordsInSize
+        ? '$name ${'${p['s'] ?? ''}'.toLowerCase()}'
+        : name;
+    if (!r.all.every((t) => has(words, t))) continue;
+    if (r.any.isNotEmpty && !r.any.any((t) => has(words, t))) continue;
+    if (r.not.any((t) => has(words, t))) continue;
     final price = (p['p'] as num?)?.toDouble();
     if (price == null || price < minPrice) continue;
     final sizeText = '${p['s'] ?? ''}';

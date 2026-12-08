@@ -70,6 +70,25 @@ void main() {
       expect(m3?['s'], '4 kg');
     });
 
+    test('egg biscuits are not eggs', () {
+      final m = match(rule('eieren'), [
+        p(
+          'Heerlijck Banket Scharreleierkoeken',
+          1.45,
+          'Inhoud: 12 stuks, 360 g',
+        ),
+        p('Scharreleieren', 3.29, '12 stuks'),
+      ]);
+      expect(m?['n'], 'Scharreleieren');
+    });
+
+    test('bread: "heel" may stand in the size field, "half" never', () {
+      final r = rule('brood');
+      expect(match(r, [p('Fijn volkoren', .93, 'Heel')])?['p'], .93);
+      expect(match(r, [p('Fijn volkoren', .69, 'Half')]), isNull);
+      expect(match(r, [p('Volkoren heel', .99, 'Half')]), isNull);
+    });
+
     test('placeholder prices are ignored', () {
       expect(match(rule('komkommer'), [p('Komkommer', .01)]), isNull);
     });

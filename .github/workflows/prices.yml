@@ -21,6 +21,7 @@ jobs:
         run: |
           git fetch origin data || true
           git show origin/data:price_history.json > assets/price_history.json 2>/dev/null || true
+          git show origin/data:prices.json > assets/previous_prices.json 2>/dev/null || true
       - run: dart test
       - run: dart run tool/sync_prices.dart
       # A broken file never reaches the app: format errors stop the job here.

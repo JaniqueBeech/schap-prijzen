@@ -29,6 +29,13 @@ const storeCodes = {
   'poiesz': 'poiesz',
 };
 
+/// Stores never published, whatever the match rate. See STORES.md.
+const skipStores = {
+  // Lidl rows in the dataset come from boodschaapje.nl (no terms, no stated
+  // source) and hold placeholder prices and wrong pack sizes.
+  'lidl',
+};
+
 /// Product page on the supermarket's own site, from the dataset's link slug.
 String? productUrl(String store, String slug) => switch (store) {
   'ah' => 'https://www.ah.nl/producten/product/$slug',
@@ -192,7 +199,9 @@ Future<void> main(List<String> args) async {
     // A store is only "live" when most of the staples could be priced; the
     // brand catalogue is too uneven to judge a chain by.
     final staples = handRules.where((r) => hits.containsKey(r.id)).length;
-    if (staples >= handRules.length * .6) out[id] = hits;
+    if (staples >= handRules.length * .6 && !skipStores.contains(id)) {
+      out[id] = hits;
+    }
   });
 
   final hoogvlietSlugs = <String, String>{};
@@ -225,6 +234,7 @@ Future<void> main(List<String> args) async {
   }
   _http.close();
   _http0.close(force: true);
+  await _keepPhotos(out, File('assets/previous_prices.json'));
 
   final file = File('assets/prices.json');
   await file.create(recursive: true);
@@ -242,6 +252,33 @@ Future<void> main(List<String> args) async {
     '${out.keys.join(', ')}',
   );
   await _appendHistory(out);
+}
+
+/// Yesterday's photo for a product whose page could not be read today
+/// (bot check, timeout), but only when the product name is the same.
+Future<void> _keepPhotos(
+  Map<String, Map<String, dynamic>> out,
+  File previous,
+) async {
+  if (!await previous.exists()) return;
+  Map? old;
+  try {
+    old = (jsonDecode(await previous.readAsString()) as Map)['stores'] as Map?;
+  } catch (_) {}
+  if (old == null) return;
+  var n = 0;
+  for (final MapEntry(key: store, value: hits) in out.entries) {
+    for (final MapEntry(key: id, value: hit) in hits.entries) {
+      final was = (old[store] as Map?)?[id] as Map?;
+      if (hit['img'] == null &&
+          was?['img'] is String &&
+          was?['n'] == hit['n']) {
+        hit['img'] = was!['img'];
+        n++;
+      }
+    }
+  }
+  if (n > 0) stdout.writeln('Kept $n photos from the previous feed');
 }
 
 /// Keeps one shelf price per store, product and day in
