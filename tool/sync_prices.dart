@@ -10,7 +10,8 @@
 //
 // Source: https://github.com/supermarkt/checkjebon (MIT, "may be reused in
 // other projects"). The dataset holds regular shelf prices only: no
-// promotions, and no data for Picnic or ALDI. In production this script runs
+// promotions, and no data for Picnic or ALDI; promotions come from AH, Jumbo
+// and Hoogvliet themselves (see enrich* and tool/promotions.dart). In production this script runs
 // on a server on a schedule and the app fetches the result.
 import 'dart:convert';
 import 'dart:io';
@@ -18,6 +19,7 @@ import 'package:schap/data/match_rules.dart';
 import 'aldi.dart' as aldi;
 import 'hoogvliet.dart' as hoogvliet;
 import 'net.dart';
+import 'promotions.dart';
 
 const source =
     'https://raw.githubusercontent.com/supermarkt/checkjebon/main/data/supermarkets.json';
@@ -124,27 +126,83 @@ final _og = RegExp(
   r'''<meta[^>]*(?:content="([^"]+)"[^>]*property="og:image"|property="og:image"[^>]*content="([^"]+)")''',
 );
 
-/// Photo from the product page's Open Graph tag (Jumbo, Hoogvliet). Stops
-/// at the first bot check: those pages are not ours to get past.
-Future<void> enrichFromPages(String store, Map<String, dynamic> hits) async {
-  var n = 0;
+String? _ogImage(String html) {
+  final m = _og.firstMatch(html);
+  final img = m?[1] ?? m?[2];
+  return img == null || img.contains('logo') || img.contains('footer')
+      ? null
+      : img;
+}
+
+/// Jumbo: shelf price, photo and the promotion Jumbo states on the product
+/// page. The promotion's own page gives its exact start and end.
+Future<void> enrichJumbo(Map<String, dynamic> hits) async {
+  final now = DateTime.now().toUtc();
+  final promoPages = <String, JumboPromotion?>{};
+  var photos = 0, priced = 0, deals = 0;
   for (final hit in hits.values) {
     final url = hit['u'] as String?;
-    if (url == null || url.contains('/search/')) continue;
-    final r = await _http.get(url);
-    if (isChallenge(r.body)) {
-      stdout.writeln('  $store: bot check on product pages, photos skipped');
-      break;
-    }
-    final html = r.status == 200 ? r.body : null;
-    final m = html == null ? null : _og.firstMatch(html);
-    final img = m?[1] ?? m?[2];
-    if (img != null && !img.contains('logo') && !img.contains('footer')) {
+    final sku = url == null ? null : jumboSku(url);
+    if (url == null) continue;
+    final html = await _get(url, const {});
+    if (html == null) continue;
+    final img = _ogImage(html);
+    if (img != null) {
       hit['img'] = img;
-      n++;
+      photos++;
+    }
+    final product = sku == null ? null : parseJumboProduct(html, sku);
+    if (product == null) continue;
+    hit['p'] = product.shelf;
+    priced++;
+    for (final ref in product.promotions) {
+      if (ref.url == null) continue;
+      final promo = promoPages.containsKey(ref.id)
+          ? promoPages[ref.id]
+          : promoPages[ref.id] = await _get(
+              'https://www.jumbo.com${ref.url}',
+              const {},
+            ).then((h) => h == null ? null : parseJumboPromotion(h, ref.id));
+      final deal = promo == null ? null : jumboDeal(product, ref, promo, now);
+      if (deal != null) {
+        hit['deal'] = deal;
+        deals++;
+        break;
+      }
     }
   }
-  stdout.writeln('  $store: $n/${hits.length} photos from product pages');
+  stdout.writeln(
+    '  jumbo: $priced/${hits.length} priced, $photos photos, $deals deals',
+  );
+}
+
+/// Hoogvliet: shelf price, photo and the current promotion from the product
+/// page (www.hoogvliet.com redirects to hoogvliet.nl).
+Future<void> enrichHoogvliet(Map<String, dynamic> hits) async {
+  final now = DateTime.now().toUtc();
+  var photos = 0, priced = 0, deals = 0;
+  for (final hit in hits.values) {
+    final url = hit['u'] as String?;
+    if (url == null) continue;
+    final html = await _get(url, const {});
+    if (html == null) continue;
+    final img = _ogImage(html);
+    if (img != null) {
+      hit['img'] = img;
+      photos++;
+    }
+    final product = parseHoogvliet(html, now);
+    if (product == null) continue;
+    hit['p'] = product.shelf;
+    priced++;
+    if (product.deal != null) {
+      hit['deal'] = product.deal;
+      deals++;
+    }
+  }
+  stdout.writeln(
+    '  hoogvliet: $priced/${hits.length} priced, $photos photos, $deals deals',
+  );
 }
 
 Future<void> main(List<String> args) async {
@@ -228,9 +286,8 @@ Future<void> main(List<String> args) async {
     }
     stdout.writeln('Enriching with photos and promotions');
     if (out['ah'] != null) await enrichAh(out['ah']!);
-    for (final store in ['jumbo', 'hoogvliet']) {
-      if (out[store] != null) await enrichFromPages(store, out[store]!);
-    }
+    if (out['jumbo'] != null) await enrichJumbo(out['jumbo']!);
+    if (out['hoogvliet'] != null) await enrichHoogvliet(out['hoogvliet']!);
   }
   _http.close();
   _http0.close(force: true);
@@ -242,7 +299,7 @@ Future<void> main(List<String> args) async {
     const JsonEncoder.withIndent(' ').convert({
       'updated': DateTime.now().toUtc().toIso8601String(),
       'source':
-          'Checkjebon open data, ah.nl, jumbo.com, hoogvliet.com'
+          'Checkjebon open data, ah.nl, jumbo.com, hoogvliet.nl'
           '${out.containsKey('aldi') ? ', aldi.nl' : ''}',
       'stores': out,
     }),
