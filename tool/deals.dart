@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'catalog.dart' show packFor;
 import 'net.dart';
 import 'promotions.dart';
 
@@ -236,7 +237,13 @@ Map<String, (String, double, String)> parseDetailresultOffers(
           r'\b(gram|kilo|kg|liter|ml|cl)\b',
           caseSensitive: false,
         ).hasMatch(label);
-        if (perWeight && offer <= 0) continue;
+        // "12-pack 8,49" prices the pack, not one of what is in it.
+        final pack = RegExp(r'\d+\s*-?\s*pack', caseSensitive: false);
+        if ((perWeight || pack.hasMatch(label)) && offer <= 0) continue;
+        label = label.replaceFirst(
+          RegExp(r'^per stuk\s+', caseSensitive: false),
+          'Voor ',
+        );
         if (label.isEmpty || perWeight) {
           label = 'Voor ${offer.toStringAsFixed(2).replaceAll('.', ',')}';
         }
@@ -247,8 +254,30 @@ Map<String, (String, double, String)> parseDetailresultOffers(
             : unitPrice(label, normal);
         if (unit == null || unit < normal * .25) continue;
         out['${a['productId']}'] = (label, unit, last);
+        // DekaMarkt's ids differ from the price feed's, so also by name.
+        final info = a['productInformation'];
+        if (info is Map && info['headerText'] != null) {
+          final key = sizedKey(
+            '${info['headerText']}',
+            '${info['packaging'] ?? ''}',
+          );
+          final had = out[key];
+          out[key] = had == null || had == (label, unit, last)
+              ? (label, unit, last)
+              : ('', 0, ''); // two products, one name: no match
+        }
       }
     }
   }
   return out;
 }
+
+/// Words of a product name, lowercased and sorted, so "Cadillacs
+/// bosvruchtrode" and "Bosvruchtrode Cadillacs" meet.
+String nameKey(String name) => (RegExp(
+  r'[a-z0-9]+',
+).allMatches(name.toLowerCase()).map((m) => m[0]!).toList()..sort()).join(' ');
+
+/// [nameKey] plus the pack size, for matching a promotion by name.
+String sizedKey(String name, String size) =>
+    'n:${nameKey(name)}|${(packFor(name, size))?.key ?? ''}';

@@ -76,8 +76,15 @@ Future<void> main(List<String> args) async {
       for (final g in groups) {
         for (final o in g['o'] as List) {
           if (o[0] != idx) continue;
-          final d = promos['${o[2]}'];
-          if (d == null || d.$2 >= (o[1] as num)) continue;
+          final shelf = (o[1] as num).toDouble();
+          final name = o.length > 3 ? '${o[3]}' : '${g['n']}';
+          final d =
+              promos['${o[2]}'] ??
+              promos[sizedKey(name, '${g['s'] ?? ''}')] ??
+              promos[sizedKey('${g['n']}', '${g['s'] ?? ''}')];
+          // A name match must still look like the same item's price.
+          if (d == null || d.$1.isEmpty || d.$2 >= shelf) continue;
+          if (d.$2 < shelf * .3) continue;
           deals['$store:${o[2]}'] = [d.$1, d.$2, d.$3];
           k++;
         }

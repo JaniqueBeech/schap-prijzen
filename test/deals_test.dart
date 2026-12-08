@@ -61,4 +61,15 @@ void main() {
     // After the last day nothing is on offer.
     expect(parseDetailresultOffers(html, '2026-12-15'), isEmpty);
   });
+
+  test('promotions found by name need the same pack size', () {
+    expect(
+      sizedKey('Autodrop Cadillacs bosvruchtrode', '500 g'),
+      sizedKey('Autodrop Bosvruchtrode Cadillacs', '500 gram'),
+    );
+    expect(
+      sizedKey('Fanta Orange', '1,5 liter'),
+      isNot(sizedKey('Fanta Orange', '500 ml')),
+    );
+  });
 }
