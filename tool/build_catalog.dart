@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'catalog.dart';
 import 'deals.dart';
+import 'promotions.dart' show jumboSku;
 
 const source =
     'https://raw.githubusercontent.com/supermarkt/checkjebon/main/data/supermarkets.json';
@@ -54,6 +55,35 @@ Future<void> main(List<String> args) async {
     stdout.writeln(
       'AH Bonus: ${bonus.length} promotions, ${deals.length} in the catalogue',
     );
+    final jumbo = await jumboPromotions();
+    final j = catalogStores.indexOf('jumbo');
+    var n = 0;
+    for (final g in groups) {
+      for (final o in g['o'] as List) {
+        if (o[0] != j) continue;
+        final sku = jumboSku('${o[2]}');
+        final d = sku == null ? null : jumbo[sku];
+        if (d == null || d.$2 >= (o[1] as num)) continue;
+        deals['jumbo:${o[2]}'] = [d.$1, d.$2, d.$3];
+        n++;
+      }
+    }
+    stdout.writeln('Jumbo: $n promotions in the catalogue');
+    for (final store in ['dirk', 'dekamarkt']) {
+      final promos = await detailresultPromotions(store);
+      final idx = catalogStores.indexOf(store);
+      var k = 0;
+      for (final g in groups) {
+        for (final o in g['o'] as List) {
+          if (o[0] != idx) continue;
+          final d = promos['${o[2]}'];
+          if (d == null || d.$2 >= (o[1] as num)) continue;
+          deals['$store:${o[2]}'] = [d.$1, d.$2, d.$3];
+          k++;
+        }
+      }
+      stdout.writeln('$store: $k promotions in the catalogue');
+    }
   }
   final out = File('assets/catalog.json');
   await out.create(recursive: true);

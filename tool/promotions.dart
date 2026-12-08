@@ -82,6 +82,29 @@ List<Map<String, Object?>> _nuxtObjects(String html, String typename) {
   return out;
 }
 
+/// Every object in the page's Nuxt payload whose raw keys pass [test],
+/// resolved to plain values (for pages without `__typename`: Dirk,
+/// DekaMarkt).
+List<Map<String, Object?>> nuxtWhere(String html, bool Function(Map raw) test) {
+  final m = _nuxtData.firstMatch(html);
+  if (m == null) return const [];
+  final List raw;
+  try {
+    raw = jsonDecode(m[1]!) as List;
+  } catch (_) {
+    return const [];
+  }
+  final d = _Devalue(raw);
+  return [
+    for (var i = 0; i < raw.length; i++)
+      if (raw[i] is Map && test(raw[i] as Map)) d.at(i) as Map<String, Object?>,
+  ];
+}
+
+/// [_nuxtObjects] for other tools (tool/deals.dart).
+List<Map<String, Object?>> nuxtObjects(String html, String typename) =>
+    _nuxtObjects(html, typename);
+
 /// SKU at the end of a jumbo.com product URL, e.g. 429185FLS.
 String? jumboSku(String url) => RegExp(r'-(\d+[A-Z]+)/?$').firstMatch(url)?[1];
 
