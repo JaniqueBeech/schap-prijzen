@@ -37,7 +37,9 @@ double? unitPrice(String mechanism, double price, {double? now}) {
   } else if ((r = RegExp(r'(\d+(?:\.\d+)?)\s*%\s*korting').firstMatch(m)) !=
       null) {
     out = price * (1 - double.parse(r![1]!) / 100);
-  } else if ((r = RegExp(r'(\d+(?:\.\d+)?)\s*euro\s*korting').firstMatch(m)) !=
+  } else if ((r = RegExp(
+        r'^(?:€\s*)?(\d+(?:\.\d+)?)\s*(?:euro\s*)?korting',
+      ).firstMatch(m)) !=
       null) {
     out = price - double.parse(r![1]!);
   }
@@ -281,3 +283,182 @@ String nameKey(String name) => (RegExp(
 /// [nameKey] plus the pack size, for matching a promotion by name.
 String sizedKey(String name, String size) =>
     'n:${nameKey(name)}|${(packFor(name, size))?.key ?? ''}';
+
+/// PLUS's promotions of today, by article number (the digits that end a
+/// PLUS product slug): (label, price per item, last day).
+///
+/// Read from the two data calls plus.nl's own promotions pages make: the
+/// list of this week's and next week's offers, then each offer's products.
+/// These are not a published API; the version tags they need are read from
+/// the site's own scripts so a site update does not silently break them.
+/// One request at a time with a pause. Empty when anything fails.
+Future<Map<String, (String, double, String)>> plusPromotions({
+  PoliteClient? client,
+  DateTime? now,
+}) async {
+  final http = client ?? PoliteClient();
+  final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
+  final out = <String, (String, double, String)>{};
+  const site = 'https://www.plus.nl';
+  const list =
+      'ECP_Composition_CW/Promotions/Promotion_LP_Content_TF_OptimizationECOP9566'
+      '/DataActionGetPromotionList_Optimization';
+  const detail =
+      'ECP_Promotion_CW/PromotionDetailsFlow/PromotionOffer_DP_Content'
+      '/DataActionPromotionOfferDetail_Get';
+  try {
+    final module = RegExp(r'"versionToken"\s*:\s*"([^"]+)"').firstMatch(
+      (await http.get('$site/moduleservices/moduleversioninfo')).body,
+    )?[1];
+    if (module == null) {
+      stderr.writeln('PLUS promotions: no module version');
+      return out;
+    }
+    // OutSystems' fixed token for visitors who are not logged in.
+    final csrf =
+        RegExp(r'AnonymousCSRFToken="([^"]+)"').firstMatch(
+          (await http.get('$site/scripts/OutSystems.js')).body,
+        )?[1] ??
+        'T6C+9iB49TLra4jEsMeSckDMNhQ=';
+    Future<String?> apiOf(String action) async {
+      final script = action.split('/').take(3).join('.');
+      final js = await http.get('$site/ECOP/scripts/$script.mvc.js');
+      return RegExp(
+        '"screenservices/${RegExp.escape(action)}", "([^"]+)"',
+      ).firstMatch(js.body)?[1];
+    }
+
+    final listApi = await apiOf(list), detailApi = await apiOf(detail);
+    if (listApi == null || detailApi == null) {
+      stderr.writeln('PLUS promotions: site scripts changed');
+      return out;
+    }
+    Future<Map?> call(String action, String api, Map vars) async {
+      final r = await http.postJson(
+        '$site/screenservices/$action',
+        {
+          'versionInfo': {'moduleVersion': module, 'apiVersion': api},
+          'viewName': 'MainFlow.Promotions',
+          'screenData': {'variables': vars},
+        },
+        headers: {'x-csrftoken': csrf, 'outsystems-locale': 'nl-NL'},
+      );
+      if (r.status != 200) return null;
+      final j = jsonDecode(r.body);
+      return j is Map && j['data'] is Map ? j['data'] as Map : null;
+    }
+
+    final offers = <Map>[];
+    for (final period in [1, 2]) {
+      final data = await call(list, listApi, {
+        'PromotionPeriodId': period,
+        'StoreNumber': 0,
+      });
+      if (data != null) offers.addAll(plusOffers(data, today));
+    }
+    var pages = 0;
+    for (final o in offers) {
+      if (o['IsSingleProduct'] == true) {
+        out.addAll(plusOfferProducts(o, const []));
+        continue;
+      }
+      if (plusLabel(o).isEmpty && _num(o['NewPrice']) <= 0) continue;
+      final d = await call(detail, detailApi, {
+        'StoreNumber': 0,
+        'PromotionOfferId': '${o['Slug']}',
+      });
+      final products = (d?['PromotionOfferDetail']?['ProductList']?['List']);
+      if (products is! List) continue;
+      pages++;
+      out.addAll(plusOfferProducts(o, products));
+    }
+    stdout.writeln(
+      'PLUS: ${offers.length} offers today, $pages read, '
+      '${out.length} products',
+    );
+  } catch (e) {
+    stderr.writeln('PLUS promotions: $e');
+  }
+  if (client == null) http.close();
+  return out;
+}
+
+double _num(Object? v) => double.tryParse('$v') ?? 0;
+
+/// The offers in a PLUS promotion list that run on [today], without the
+/// "free delivery above X euro" ones (no lower price for anything).
+List<Map> plusOffers(Map data, String today) {
+  final out = <Map>[];
+  for (final c in (data['PromotionOfferList']?['List'] as List? ?? const [])) {
+    if (c is! Map) continue;
+    for (final o in (c['Category']?['Offers']?['List'] as List? ?? const [])) {
+      if (o is Map &&
+          o['IsFreeDeliveryOffer'] != true &&
+          '${o['StartDate']}'.compareTo(today) <= 0 &&
+          '${o['EndDate']}'.compareTo(today) >= 0) {
+        out.add(o);
+      }
+    }
+  }
+  return out;
+}
+
+/// PLUS's wording ("1+1 GRATIS", "2 VOOR 7.50") the way the app shows the
+/// other chains': "1+1 gratis", "2 voor 7,50". Empty when the offer names
+/// only a new price, or prices by weight (another size than the shelf's).
+String plusLabel(Map offer) {
+  final raw = '${offer['DisplayInfo_Label'] ?? ''}'.trim().toLowerCase();
+  if (RegExp(r'\b(gram|kilo|kg|liter)\b').hasMatch(raw)) return '';
+  return raw
+      .replaceAll(RegExp(r'\s+%'), '%')
+      .replaceAllMapped(RegExp(r'(\d)\.(\d\d)\b'), (m) => '${m[1]},${m[2]}');
+}
+
+/// The products of one PLUS offer with their price under it: article
+/// number → (label, price per item, last day). A single-product offer
+/// carries its own product; otherwise [products] is the offer's product
+/// list from its detail call.
+Map<String, (String, double, String)> plusOfferProducts(
+  Map offer,
+  List products,
+) {
+  final out = <String, (String, double, String)>{};
+  final raw = '${offer['DisplayInfo_Label'] ?? ''}'.toLowerCase();
+  if (RegExp(r'\b(gram|kilo|kg|liter)\b').hasMatch(raw)) return out;
+  final label = plusLabel(offer);
+  final last = '${offer['EndDate']}';
+  final now = _num(offer['NewPrice']);
+  void add(String sku, double normal, {required bool single}) {
+    if (sku.isEmpty || normal <= 0) return;
+    // A group's "new price" is often for the example (two packs for 1+1),
+    // so it only counts on its own when the wording says nothing.
+    final unit = label.isEmpty
+        ? unitPrice('', normal, now: now)
+        : single && now > 0
+        ? unitPrice('', normal, now: now) ?? unitPrice(label, normal)
+        : unitPrice(label, normal);
+    if (unit == null || unit < normal * .25) return;
+    if (label.isEmpty && unit < normal * .5) return; // not this item's price
+    final shown = label.isEmpty
+        ? 'Voor ${now.toStringAsFixed(2).replaceAll('.', ',')}'
+        : label;
+    out[sku] = (shown, unit, last);
+  }
+
+  if (offer['IsSingleProduct'] == true) {
+    add(
+      '${offer['Product_SKU'] ?? ''}',
+      _num(offer['PriceOriginal_Product']),
+      single: true,
+    );
+  }
+  for (final p in products) {
+    if (p is! Map || p['PLP_Str'] is! Map) continue;
+    add(
+      '${p['PLP_Str']['SKU'] ?? ''}',
+      _num(p['Price_Original']),
+      single: false,
+    );
+  }
+  return out;
+}

@@ -15,8 +15,9 @@ publishes them on the `data` branch:
   (usually a multipack without a count). Built by `tool/build_catalog.dart`.
   `deals` holds the promotions per offer (`"store:slug": [label, price per
   item, last day]`): Albert Heijn's whole Bonus, every Jumbo promotion
-  page, and the Dirk and DekaMarkt folders (PLUS, Hoogvliet and the rest
-  not yet). Multi-buys ("2 voor
+  page, the Dirk and DekaMarkt folders, and PLUS's offers with their
+  products (the data calls of plus.nl's own promotions pages; Hoogvliet
+  answers scripts with a bot check, so not Hoogvliet). Multi-buys ("2 voor
   3.50", "2 + 1 gratis", "2e halve prijs") are converted to a price per
   item; "volume voordeel" and per-weight offers are left out
   (`tool/deals.dart`).

@@ -91,6 +91,22 @@ Future<void> main(List<String> args) async {
       }
       stdout.writeln('$store: $k promotions in the catalogue');
     }
+    // PLUS slugs end in the article number the promotions use.
+    final plus = await plusPromotions();
+    final pi = catalogStores.indexOf('plus');
+    var p = 0;
+    for (final g in groups) {
+      for (final o in g['o'] as List) {
+        if (o[0] != pi) continue;
+        final sku = RegExp(r'-(\d+)$').firstMatch('${o[2]}')?[1];
+        final d = sku == null ? null : plus[sku];
+        final shelf = (o[1] as num).toDouble();
+        if (d == null || d.$2 >= shelf || d.$2 < shelf * .3) continue;
+        deals['plus:${o[2]}'] = [d.$1, d.$2, d.$3];
+        p++;
+      }
+    }
+    stdout.writeln('plus: $p promotions in the catalogue');
   }
   final out = File('assets/catalog.json');
   await out.create(recursive: true);
