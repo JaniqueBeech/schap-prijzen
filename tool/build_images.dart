@@ -145,6 +145,18 @@ Future<String?> photo(String store, String slug, String name) async {
   return null;
 }
 
+/// The order photos are looked up in: entries with an offer in [deals]
+/// ("store:slug") first, then those sold at the most chains.
+int Function(List<(String, String, String)>, List<(String, String, String)>)
+lookupOrder(Set<Object?> deals) {
+  bool onOffer(List<(String, String, String)> offers) =>
+      offers.any((o) => deals.contains('${o.$1}:${o.$2}'));
+  return (a, b) {
+    final d = (onOffer(b) ? 1 : 0) - (onOffer(a) ? 1 : 0);
+    return d != 0 ? d : b.length - a.length;
+  };
+}
+
 String _fold(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
@@ -179,8 +191,10 @@ Future<void> main(List<String> args) async {
     return d == null || d.isBefore(retry);
   }
 
-  // Entries without a photo yet, those at the most chains first: they are
-  // the ones people look for.
+  // Entries without a photo yet. Products on offer first: the app shows
+  // those on its promotions page, where a card without a photo stands out.
+  // Then those at the most chains: they are the ones people look for.
+  final deals = ((cat['deals'] as Map?) ?? const {}).keys.toSet();
   final todo = <List<(String, String, String)>>[];
   for (final g in cat['groups'] as List) {
     final offers = [
@@ -194,7 +208,18 @@ Future<void> main(List<String> args) async {
     if (offers.any((o) => img.containsKey('${o.$1}:${o.$2}'))) continue;
     todo.add(offers);
   }
-  todo.sort((a, b) => b.length - a.length);
+  // Not the ones every lookup already failed for this month: they would
+  // fill the run's quota without a single request, day after day.
+  final before = todo.length;
+  todo.removeWhere(
+    (offers) =>
+        !fresh('n:${offers.first.$1}:${offers.first.$2}') &&
+        offers
+            .where((o) => const {'ah', 'jumbo', 'spar'}.contains(o.$1))
+            .every((o) => !fresh('${o.$1}:${o.$2}')),
+  );
+  stdout.writeln('${before - todo.length} tried recently, skipped');
+  todo.sort(lookupOrder(deals));
 
   // The bulk list first: most AH products and many A-brands in one go.
   final (ahById, ahByTitle) = await ahBulk();
@@ -247,7 +272,8 @@ Future<void> main(List<String> args) async {
   }
 
   var done = 0, found = 0;
-  final queue = todo.take(max).toList();
+  // Taken from the end, so the first in line go last in the list.
+  final queue = todo.take(max).toList().reversed.toList();
   Future<void> worker() async {
     while (queue.isNotEmpty) {
       final offers = queue.removeLast();
