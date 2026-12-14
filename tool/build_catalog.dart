@@ -40,6 +40,8 @@ Future<void> main(List<String> args) async {
   }
   // Promotions, per offer ("store:slug" → [label, price per item, last day]).
   final deals = <String, List<Object>>{};
+  // Photos that came with the promotions, for tool/build_images.dart.
+  final dealPhotos = <String, String>{};
   if (!args.contains('--no-deals')) {
     final bonus = await ahBonus();
     final ah = catalogStores.indexOf('ah');
@@ -70,7 +72,8 @@ Future<void> main(List<String> args) async {
     }
     stdout.writeln('Jumbo: $n promotions in the catalogue');
     for (final store in ['dirk', 'dekamarkt']) {
-      final promos = await detailresultPromotions(store);
+      final photos = <String, String>{};
+      final promos = await detailresultPromotions(store, photos: photos);
       final idx = catalogStores.indexOf(store);
       var k = 0;
       for (final g in groups) {
@@ -78,15 +81,23 @@ Future<void> main(List<String> args) async {
           if (o[0] != idx) continue;
           final shelf = (o[1] as num).toDouble();
           final name = o.length > 3 ? '${o[3]}' : '${g['n']}';
-          final d =
-              promos['${o[2]}'] ??
-              promos[sizedKey(name, '${g['s'] ?? ''}')] ??
-              promos[sizedKey('${g['n']}', '${g['s'] ?? ''}')];
+          final key = [
+            '${o[2]}',
+            sizedKey(name, '${g['s'] ?? ''}'),
+            sizedKey('${g['n']}', '${g['s'] ?? ''}'),
+          ].where(promos.containsKey).firstOrNull;
+          final d = promos[key];
           // A name match must still look like the same item's price.
           if (d == null || d.$1.isEmpty || d.$2 >= shelf) continue;
           if (d.$2 < shelf * .3) continue;
           deals['$store:${o[2]}'] = [d.$1, d.$2, d.$3];
           k++;
+          // The shop's own photo of it: "d:" Dirk, "k:" DekaMarkt.
+          final pic = photos[key];
+          if (pic != null) {
+            dealPhotos['$store:${o[2]}'] =
+                '${store == 'dirk' ? 'd' : 'k'}:$pic';
+          }
         }
       }
       stdout.writeln('$store: $k promotions in the catalogue');
@@ -119,6 +130,10 @@ Future<void> main(List<String> args) async {
       'deals': deals,
     }),
   );
+  await File(
+    'assets/deal_photos.json',
+  ).writeAsString(jsonEncode({'img': dealPhotos}));
+  stdout.writeln('${dealPhotos.length} photos from promotion pages');
   stdout.writeln(
     'Catalogue: $offers products in ${groups.length} entries, '
     '$multi at more than one chain ($alike look-alikes), '

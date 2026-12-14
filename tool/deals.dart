@@ -181,6 +181,7 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
   String store, {
   PoliteClient? client,
   DateTime? now,
+  Map<String, String>? photos,
 }) async {
   final http = client ?? PoliteClient();
   final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
@@ -189,7 +190,7 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
   try {
     final r = await http.get('https://$site/aanbiedingen');
     if (r.status == 200 && !isChallenge(r.body)) {
-      out.addAll(parseDetailresultOffers(r.body, today));
+      out.addAll(parseDetailresultOffers(r.body, today, photos: photos));
     }
     stdout.writeln('$store: ${out.length} products on offer');
   } catch (e) {
@@ -201,10 +202,13 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
 
 /// The products on a Dirk/DekaMarkt promotions page that are on offer
 /// on [today] (yyyy-mm-dd): product id → (label, price per item, last day).
+/// [photos] gets the shop's own photo of each of them, under the same keys:
+/// the file name on the shop's image server (see [detailresultPhoto]).
 Map<String, (String, double, String)> parseDetailresultOffers(
   String html,
-  String today,
-) {
+  String today, {
+  Map<String, String>? photos,
+}) {
   final out = <String, (String, double, String)>{};
   {
     // An offer holds its products under "articles" (Dirk) or "products"
@@ -258,6 +262,8 @@ Map<String, (String, double, String)> parseDetailresultOffers(
         out['${a['productId']}'] = (label, unit, last);
         // DekaMarkt's ids differ from the price feed's, so also by name.
         final info = a['productInformation'];
+        final pic = info is Map ? detailresultPhoto(info['image']) : null;
+        if (pic != null) photos?['${a['productId']}'] = pic;
         if (info is Map && info['headerText'] != null) {
           final key = sizedKey(
             '${info['headerText']}',
@@ -267,11 +273,22 @@ Map<String, (String, double, String)> parseDetailresultOffers(
           out[key] = had == null || had == (label, unit, last)
               ? (label, unit, last)
               : ('', 0, ''); // two products, one name: no match
+          if (pic != null) photos?.putIfAbsent(key, () => pic);
         }
       }
     }
   }
   return out;
+}
+
+/// The file name of a product photo on Dirk's or DekaMarkt's image server,
+/// from the "artikelen/…png" the promotions page gives. Null for anything
+/// that is not plainly such a file.
+String? detailresultPhoto(Object? image) {
+  if (image is! String) return null;
+  return RegExp(
+    r'^artikelen/([A-Za-z0-9_.-]+\.(?:png|jpe?g|webp))$',
+  ).firstMatch(image)?[1];
 }
 
 /// Words of a product name, lowercased and sorted, so "Cadillacs

@@ -62,6 +62,55 @@ void main() {
     expect(parseDetailresultOffers(html, '2026-12-15'), isEmpty);
   });
 
+  test('the promotions page gives each product\'s photo', () {
+    final data = [
+      {'offers': 1},
+      [2],
+      {'offerId': 3, 'disclaimerEndDate': 4, 'articles': 5},
+      7,
+      '2026-12-15',
+      [6, 12],
+      {
+        'productId': 8,
+        'normalPrice': 9,
+        'offerPrice': 10,
+        'productInformation': 11,
+      },
+      0,
+      112872,
+      1.45,
+      0.79,
+      {'headerText': 13, 'packaging': 14, 'image': 15},
+      {
+        'productId': 16,
+        'normalPrice': 9,
+        'offerPrice': 10,
+        'productInformation': 17,
+      },
+      'Hak Bonenmix',
+      '380 g',
+      'artikelen/462686_2026-12-13_03-05-50-471_9ad7a6fa.png',
+      4465,
+      {'headerText': 18, 'packaging': 14, 'image': 19},
+      'Hak Kapucijners',
+      'https://elsewhere.example/x.png',
+    ];
+    final html =
+        '<script type="application/json" id="__NUXT_DATA__">'
+        '${jsonEncode(data)}</script>';
+    final photos = <String, String>{};
+    final got = parseDetailresultOffers(html, '2026-12-14', photos: photos);
+    expect(got['112872'], ('Voor 0,79', 0.79, '2026-12-15'));
+    expect(photos['112872'], '462686_2026-12-13_03-05-50-471_9ad7a6fa.png');
+    // Also under the name, for DekaMarkt's differing ids.
+    expect(photos[sizedKey('Hak Bonenmix', '380 g')], photos['112872']);
+    // Only a file on the shop's own image server counts.
+    expect(got.containsKey('4465'), isTrue);
+    expect(photos.containsKey('4465'), isFalse);
+    expect(detailresultPhoto('artikelen/../x.png'), isNull);
+    expect(detailresultPhoto(null), isNull);
+  });
+
   test('promotions found by name need the same pack size', () {
     expect(
       sizedKey('Autodrop Cadillacs bosvruchtrode', '500 g'),
