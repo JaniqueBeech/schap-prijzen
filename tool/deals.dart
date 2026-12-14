@@ -181,6 +181,7 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
   String store, {
   PoliteClient? client,
   DateTime? now,
+  Map<String, String>? photos,
 }) async {
   final http = client ?? PoliteClient();
   final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
@@ -189,7 +190,7 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
   try {
     final r = await http.get('https://$site/aanbiedingen');
     if (r.status == 200 && !isChallenge(r.body)) {
-      out.addAll(parseDetailresultOffers(r.body, today));
+      out.addAll(parseDetailresultOffers(r.body, today, photos: photos));
     }
     stdout.writeln('$store: ${out.length} products on offer');
   } catch (e) {
@@ -201,10 +202,13 @@ Future<Map<String, (String, double, String)>> detailresultPromotions(
 
 /// The products on a Dirk/DekaMarkt promotions page that are on offer
 /// on [today] (yyyy-mm-dd): product id → (label, price per item, last day).
+/// [photos] gets the shop's own photo of each of them, under the same keys:
+/// the file name on the shop's image server (see [detailresultPhoto]).
 Map<String, (String, double, String)> parseDetailresultOffers(
   String html,
-  String today,
-) {
+  String today, {
+  Map<String, String>? photos,
+}) {
   final out = <String, (String, double, String)>{};
   {
     // An offer holds its products under "articles" (Dirk) or "products"
@@ -258,6 +262,8 @@ Map<String, (String, double, String)> parseDetailresultOffers(
         out['${a['productId']}'] = (label, unit, last);
         // DekaMarkt's ids differ from the price feed's, so also by name.
         final info = a['productInformation'];
+        final pic = info is Map ? detailresultPhoto(info['image']) : null;
+        if (pic != null) photos?['${a['productId']}'] = pic;
         if (info is Map && info['headerText'] != null) {
           final key = sizedKey(
             '${info['headerText']}',
@@ -267,11 +273,22 @@ Map<String, (String, double, String)> parseDetailresultOffers(
           out[key] = had == null || had == (label, unit, last)
               ? (label, unit, last)
               : ('', 0, ''); // two products, one name: no match
+          if (pic != null) photos?.putIfAbsent(key, () => pic);
         }
       }
     }
   }
   return out;
+}
+
+/// The file name of a product photo on Dirk's or DekaMarkt's image server,
+/// from the "artikelen/…png" the promotions page gives. Null for anything
+/// that is not plainly such a file.
+String? detailresultPhoto(Object? image) {
+  if (image is! String) return null;
+  return RegExp(
+    r'^artikelen/([A-Za-z0-9_.-]+\.(?:png|jpe?g|webp))$',
+  ).firstMatch(image)?[1];
 }
 
 /// Words of a product name, lowercased and sorted, so "Cadillacs
@@ -295,6 +312,7 @@ String sizedKey(String name, String size) =>
 Future<Map<String, (String, double, String)>> plusPromotions({
   PoliteClient? client,
   DateTime? now,
+  Map<String, String>? photos,
 }) async {
   final http = client ?? PoliteClient();
   final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
@@ -359,7 +377,7 @@ Future<Map<String, (String, double, String)>> plusPromotions({
     var pages = 0;
     for (final o in offers) {
       if (o['IsSingleProduct'] == true) {
-        out.addAll(plusOfferProducts(o, const []));
+        out.addAll(plusOfferProducts(o, const [], photos: photos));
         continue;
       }
       if (plusLabel(o).isEmpty && _num(o['NewPrice']) <= 0) continue;
@@ -370,7 +388,7 @@ Future<Map<String, (String, double, String)>> plusPromotions({
       final products = (d?['PromotionOfferDetail']?['ProductList']?['List']);
       if (products is! List) continue;
       pages++;
-      out.addAll(plusOfferProducts(o, products));
+      out.addAll(plusOfferProducts(o, products, photos: photos));
     }
     stdout.writeln(
       'PLUS: ${offers.length} offers today, $pages read, '
@@ -381,6 +399,16 @@ Future<Map<String, (String, double, String)>> plusPromotions({
   }
   if (client == null) http.close();
   return out;
+}
+
+/// The path of a PLUS product photo on PLUS's image host, from the address
+/// the promotions give. Null for anything else.
+String? plusPhoto(Object? url) {
+  if (url is! String) return null;
+  return RegExp(
+    r'^https://images\.ctfassets\.net/s0lodsnpsezb/'
+    r'([A-Za-z0-9_-]+/[a-f0-9]+/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp))$',
+  ).firstMatch(url)?[1];
 }
 
 double _num(Object? v) => double.tryParse('$v') ?? 0;
@@ -420,15 +448,16 @@ String plusLabel(Map offer) {
 /// list from its detail call.
 Map<String, (String, double, String)> plusOfferProducts(
   Map offer,
-  List products,
-) {
+  List products, {
+  Map<String, String>? photos,
+}) {
   final out = <String, (String, double, String)>{};
   final raw = '${offer['DisplayInfo_Label'] ?? ''}'.toLowerCase();
   if (RegExp(r'\b(gram|kilo|kg|liter)\b').hasMatch(raw)) return out;
   final label = plusLabel(offer);
   final last = '${offer['EndDate']}';
   final now = _num(offer['NewPrice']);
-  void add(String sku, double normal, {required bool single}) {
+  void add(String sku, double normal, {required bool single, Object? image}) {
     if (sku.isEmpty || normal <= 0) return;
     // A group's "new price" is often for the example (two packs for 1+1),
     // so it only counts on its own when the wording says nothing.
@@ -443,6 +472,8 @@ Map<String, (String, double, String)> plusOfferProducts(
         ? 'Voor ${now.toStringAsFixed(2).replaceAll('.', ',')}'
         : label;
     out[sku] = (shown, unit, last);
+    final pic = plusPhoto(image);
+    if (pic != null) photos?[sku] = pic;
   }
 
   if (offer['IsSingleProduct'] == true) {
@@ -450,6 +481,7 @@ Map<String, (String, double, String)> plusOfferProducts(
       '${offer['Product_SKU'] ?? ''}',
       _num(offer['PriceOriginal_Product']),
       single: true,
+      image: offer['ImageURL'],
     );
   }
   for (final p in products) {
@@ -458,6 +490,7 @@ Map<String, (String, double, String)> plusOfferProducts(
       '${p['PLP_Str']['SKU'] ?? ''}',
       _num(p['Price_Original']),
       single: false,
+      image: p['PLP_Str']['ImageURL'],
     );
   }
   return out;

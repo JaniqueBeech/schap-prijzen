@@ -157,6 +157,23 @@ lookupOrder(Set<Object?> deals) {
   };
 }
 
+/// Puts the photos of a deal_photos.json ({"img": {"store:slug": "d:…"}})
+/// into [img] and returns how many there were.
+int mergeDealPhotos(Map<String, String> img, Map<String, dynamic> file) {
+  var n = 0;
+  for (final MapEntry(:key, :value) in ((file['img'] as Map?) ?? {}).entries) {
+    if (key is! String || value is! String) continue;
+    if (!RegExp(
+      r'^([dk]:|p:[A-Za-z0-9_-]+/[a-f0-9]+/)[A-Za-z0-9_.-]+$',
+    ).hasMatch(value)) {
+      continue;
+    }
+    img[key] = value;
+    n++;
+  }
+  return n;
+}
+
 String _fold(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
@@ -184,6 +201,16 @@ Future<void> main(List<String> args) async {
   final miss = <String, String>{
     ...((saved['miss'] as Map?) ?? {}).cast<String, String>(),
   };
+  // Photos the promotion pages gave (tool/build_catalog.dart). Theirs win:
+  // the shops rename these files, so today's name replaces an older one.
+  final extra = File('${File(catalogPath).parent.path}/deal_photos.json');
+  if (extra.existsSync()) {
+    final found = mergeDealPhotos(
+      img,
+      jsonDecode(await extra.readAsString()) as Map<String, dynamic>,
+    );
+    stdout.writeln('$found photos from promotion pages');
+  }
   final today = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   final retry = DateTime.now().subtract(const Duration(days: 30));
   bool fresh(String key) {
