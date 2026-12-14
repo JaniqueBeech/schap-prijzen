@@ -163,7 +163,11 @@ int mergeDealPhotos(Map<String, String> img, Map<String, dynamic> file) {
   var n = 0;
   for (final MapEntry(:key, :value) in ((file['img'] as Map?) ?? {}).entries) {
     if (key is! String || value is! String) continue;
-    if (!RegExp(r'^[dk]:[A-Za-z0-9_.-]+$').hasMatch(value)) continue;
+    if (!RegExp(
+      r'^([dk]:|p:[A-Za-z0-9_-]+/[a-f0-9]+/)[A-Za-z0-9_.-]+$',
+    ).hasMatch(value)) {
+      continue;
+    }
     img[key] = value;
     n++;
   }

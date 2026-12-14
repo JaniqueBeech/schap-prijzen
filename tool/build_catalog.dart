@@ -92,7 +92,7 @@ Future<void> main(List<String> args) async {
           if (d.$2 < shelf * .3) continue;
           deals['$store:${o[2]}'] = [d.$1, d.$2, d.$3];
           k++;
-          // The shop's own photo of it: "d:" Dirk, "k:" DekaMarkt.
+          // The shop's own photo of it: "d:" Dirk, "k:" DekaMarkt ("p:" PLUS).
           final pic = photos[key];
           if (pic != null) {
             dealPhotos['$store:${o[2]}'] =
@@ -103,7 +103,8 @@ Future<void> main(List<String> args) async {
       stdout.writeln('$store: $k promotions in the catalogue');
     }
     // PLUS slugs end in the article number the promotions use.
-    final plus = await plusPromotions();
+    final plusPhotos = <String, String>{};
+    final plus = await plusPromotions(photos: plusPhotos);
     final pi = catalogStores.indexOf('plus');
     var p = 0;
     for (final g in groups) {
@@ -114,6 +115,8 @@ Future<void> main(List<String> args) async {
         final shelf = (o[1] as num).toDouble();
         if (d == null || d.$2 >= shelf || d.$2 < shelf * .3) continue;
         deals['plus:${o[2]}'] = [d.$1, d.$2, d.$3];
+        final pic = plusPhotos[sku];
+        if (pic != null) dealPhotos['plus:${o[2]}'] = 'p:$pic';
         p++;
       }
     }

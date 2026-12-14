@@ -111,6 +111,58 @@ void main() {
     expect(detailresultPhoto(null), isNull);
   });
 
+  test('PLUS promotions give each product\'s photo', () {
+    const host = 'https://images.ctfassets.net/s0lodsnpsezb';
+    final photos = <String, String>{};
+    final single = plusOfferProducts(
+      {
+        'IsSingleProduct': true,
+        'Product_SKU': '828703',
+        'PriceOriginal_Product': '3.99',
+        'NewPrice': '2.49',
+        'EndDate': '2026-12-15',
+        'DisplayInfo_Label': '',
+        'ImageURL': '$host/828703_M/82fcae04/828703.png',
+      },
+      const [],
+      photos: photos,
+    );
+    expect(single.containsKey('828703'), isTrue);
+    expect(photos['828703'], '828703_M/82fcae04/828703.png');
+    // In a group each product has its own; the group's picture is not used.
+    final group = plusOfferProducts(
+      {
+        'IsSingleProduct': false,
+        'Product_SKU': '828703',
+        'NewPrice': '5.99',
+        'EndDate': '2026-12-15',
+        'DisplayInfo_Label': '2 VOOR 5.99',
+        'ImageURL': '$host/4459_163_M/baf4/4459_163.png',
+      },
+      [
+        {
+          'PLP_Str': {
+            'SKU': '141401',
+            'ImageURL': '$host/141401_M/9f72/141401.png',
+          },
+          'Price_Original': '3.99',
+        },
+        {
+          'PLP_Str': {
+            'SKU': '141402',
+            'ImageURL': 'https://elsewhere.example/a.png',
+          },
+          'Price_Original': '3.99',
+        },
+      ],
+      photos: photos,
+    );
+    expect(group.keys, containsAll(['141401', '141402']));
+    expect(photos['141401'], '141401_M/9f72/141401.png');
+    expect(photos.containsKey('141402'), isFalse);
+    expect(photos.length, 2);
+  });
+
   test('promotions found by name need the same pack size', () {
     expect(
       sizedKey('Autodrop Cadillacs bosvruchtrode', '500 g'),

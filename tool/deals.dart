@@ -312,6 +312,7 @@ String sizedKey(String name, String size) =>
 Future<Map<String, (String, double, String)>> plusPromotions({
   PoliteClient? client,
   DateTime? now,
+  Map<String, String>? photos,
 }) async {
   final http = client ?? PoliteClient();
   final today = (now ?? DateTime.now()).toIso8601String().substring(0, 10);
@@ -376,7 +377,7 @@ Future<Map<String, (String, double, String)>> plusPromotions({
     var pages = 0;
     for (final o in offers) {
       if (o['IsSingleProduct'] == true) {
-        out.addAll(plusOfferProducts(o, const []));
+        out.addAll(plusOfferProducts(o, const [], photos: photos));
         continue;
       }
       if (plusLabel(o).isEmpty && _num(o['NewPrice']) <= 0) continue;
@@ -387,7 +388,7 @@ Future<Map<String, (String, double, String)>> plusPromotions({
       final products = (d?['PromotionOfferDetail']?['ProductList']?['List']);
       if (products is! List) continue;
       pages++;
-      out.addAll(plusOfferProducts(o, products));
+      out.addAll(plusOfferProducts(o, products, photos: photos));
     }
     stdout.writeln(
       'PLUS: ${offers.length} offers today, $pages read, '
@@ -398,6 +399,16 @@ Future<Map<String, (String, double, String)>> plusPromotions({
   }
   if (client == null) http.close();
   return out;
+}
+
+/// The path of a PLUS product photo on PLUS's image host, from the address
+/// the promotions give. Null for anything else.
+String? plusPhoto(Object? url) {
+  if (url is! String) return null;
+  return RegExp(
+    r'^https://images\.ctfassets\.net/s0lodsnpsezb/'
+    r'([A-Za-z0-9_-]+/[a-f0-9]+/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp))$',
+  ).firstMatch(url)?[1];
 }
 
 double _num(Object? v) => double.tryParse('$v') ?? 0;
@@ -437,15 +448,16 @@ String plusLabel(Map offer) {
 /// list from its detail call.
 Map<String, (String, double, String)> plusOfferProducts(
   Map offer,
-  List products,
-) {
+  List products, {
+  Map<String, String>? photos,
+}) {
   final out = <String, (String, double, String)>{};
   final raw = '${offer['DisplayInfo_Label'] ?? ''}'.toLowerCase();
   if (RegExp(r'\b(gram|kilo|kg|liter)\b').hasMatch(raw)) return out;
   final label = plusLabel(offer);
   final last = '${offer['EndDate']}';
   final now = _num(offer['NewPrice']);
-  void add(String sku, double normal, {required bool single}) {
+  void add(String sku, double normal, {required bool single, Object? image}) {
     if (sku.isEmpty || normal <= 0) return;
     // A group's "new price" is often for the example (two packs for 1+1),
     // so it only counts on its own when the wording says nothing.
@@ -460,6 +472,8 @@ Map<String, (String, double, String)> plusOfferProducts(
         ? 'Voor ${now.toStringAsFixed(2).replaceAll('.', ',')}'
         : label;
     out[sku] = (shown, unit, last);
+    final pic = plusPhoto(image);
+    if (pic != null) photos?[sku] = pic;
   }
 
   if (offer['IsSingleProduct'] == true) {
@@ -467,6 +481,7 @@ Map<String, (String, double, String)> plusOfferProducts(
       '${offer['Product_SKU'] ?? ''}',
       _num(offer['PriceOriginal_Product']),
       single: true,
+      image: offer['ImageURL'],
     );
   }
   for (final p in products) {
@@ -475,6 +490,7 @@ Map<String, (String, double, String)> plusOfferProducts(
       '${p['PLP_Str']['SKU'] ?? ''}',
       _num(p['Price_Original']),
       single: false,
+      image: p['PLP_Str']['ImageURL'],
     );
   }
   return out;

@@ -9,15 +9,18 @@ void main() {
       'img': {
         'dirk:1': 'd:new.png',
         'dekamarkt:3': 'k:three.png',
+        'plus:6': 'p:349259_M/ac5f/349259.png',
+        'plus:7': 'p:../x.png',
         'plus:4': 'https://elsewhere.example/x.png',
         'dirk:5': 'a:not-theirs',
       },
     });
-    expect(n, 2);
+    expect(n, 3);
     expect(img, {
       'dirk:1': 'd:new.png',
       'ah:2': 'a:keep',
       'dekamarkt:3': 'k:three.png',
+      'plus:6': 'p:349259_M/ac5f/349259.png',
     });
   });
 
